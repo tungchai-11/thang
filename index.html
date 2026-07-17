@@ -1,0 +1,1181 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ALCHEMY QUEST // ภารกิจนักเล่นแร่แปรธาตุแห่งป่า v4.0</title>
+<!-- Google Fonts: warm, rounded, forest-friendly Thai pairing -->
+<link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;700;800;900&family=Mitr:wght@400;500;600&display=swap" rel="stylesheet">
+<!-- MediaPipe dependencies with locked versions for robust runtime -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+<style>
+  :root {
+    --sky-top: #bfe6fb;
+    --sky-bottom: #fff3d6;
+    --leaf-dark: #23492e;
+    --leaf: #4f9d5b;
+    --leaf-bright: #8de77b;
+    --bark: #7a5230;
+    --bark-dark: #5c3d22;
+    --gold: #ffb74d;
+    --gold-bright: #ffd76a;
+    --teal: #3fb6c2;
+    --berry: #dd5773;
+    --fire: #e2703a;
+    --water: #4fb3d9;
+    --arcane: #9b6fd1;
+    --cream: #fff8e8;
+    --ink: #2b3a2b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #0f1a12;
+    font-family: 'Mitr', sans-serif;
+    font-weight: 400;
+    color: var(--ink);
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Ambient woodland backdrop behind the game frame */
+  #stage {
+    position: relative;
+    width: 100vw; height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    background:
+      radial-gradient(ellipse at 20% 15%, rgba(255,215,106,0.10), transparent 55%),
+      linear-gradient(180deg, #0c1a14 0%, #16281b 55%, #0f1a12 100%);
+    overflow: hidden;
+  }
+  .firefly {
+    position: absolute;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--gold-bright);
+    box-shadow: 0 0 10px 3px rgba(255, 215, 106, 0.75);
+    opacity: 0.7;
+    animation: fireflyDrift 7s ease-in-out infinite;
+    pointer-events: none;
+  }
+  @keyframes fireflyDrift {
+    0%, 100% { transform: translate(0,0); opacity: 0.35; }
+    50% { transform: translate(14px, -22px); opacity: 0.9; }
+  }
+
+  #gameWrap {
+    position: relative;
+    width: min(100vw, 680px);
+    height: min(100vh, 900px);
+    aspect-ratio: 3/4;
+    background: #0a1410;
+    border: 10px solid var(--bark);
+    border-image: repeating-linear-gradient(112deg, #8a6239 0 10px, #6b4726 10px 20px, #7a5230 20px 30px) 10;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.55), inset 0 0 70px rgba(0,0,0,0.35);
+    overflow: hidden;
+    border-radius: 18px;
+  }
+
+  /* Painted forest backdrop sitting behind the video/canvas */
+  #sceneBg {
+    position: absolute; inset: 0; z-index: 0;
+    background:
+      radial-gradient(circle at 15% 8%, rgba(255,247,214,0.55), transparent 40%),
+      linear-gradient(180deg, var(--sky-top) 0%, var(--sky-bottom) 52%, #a9d17e 52%, #7fb85f 78%, #5c9a4a 100%);
+  }
+  #sceneBg::before, #sceneBg::after {
+    content: '';
+    position: absolute;
+    bottom: 14%;
+    width: 46%; height: 30%;
+    background: var(--leaf-dark);
+    border-radius: 50% 50% 40% 40%;
+    opacity: 0.55;
+    filter: blur(1px);
+  }
+  #sceneBg::before { left: -8%; }
+  #sceneBg::after { right: -8%; }
+
+  video, canvas#gameCanvas {
+    position: absolute; top: 0; left: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+  }
+
+  video {
+    transform: scaleX(-1);
+    opacity: 0.16;
+    filter: saturate(1.3) contrast(1.05) hue-rotate(70deg) brightness(0.65);
+    z-index: 1;
+  }
+  canvas#gameCanvas { z-index: 2; cursor: none; }
+
+  /* ---- Wooden-plaque HUD ---- */
+  #hud {
+    position: absolute; top: 0; left: 0; right: 0;
+    z-index: 5;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: 16px;
+    pointer-events: none;
+    font-family: 'Kanit', sans-serif;
+    font-size: 14px;
+  }
+
+  .hudBox {
+    background: linear-gradient(180deg, #8a6239, #6b4726);
+    border: 2px solid #4a3018;
+    padding: 8px 14px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.15);
+    border-radius: 10px;
+    color: var(--cream);
+  }
+
+  #score { color: var(--gold-bright); text-shadow: 0 1px 2px rgba(0,0,0,0.6); font-weight: 800; }
+  #combo {
+    color: #ffcf8a;
+    margin-top: 8px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  #timer { color: #bdf0f4; font-weight: 800; }
+  #hearts { font-size: 16px; letter-spacing: 3px; margin-top: 8px; }
+
+  /* Tracker status pill */
+  #trackerStatusBox {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 6;
+    font-family: 'Kanit', sans-serif;
+    font-weight: 600;
+    font-size: 12px;
+    padding: 6px 16px;
+    border-radius: 20px;
+    background: rgba(20, 15, 8, 0.75);
+    border: 2px solid rgba(255,215,106,0.4);
+    color: var(--gold-bright);
+    pointer-events: none;
+    transition: all 0.3s ease;
+  }
+  .status-hand { color: var(--leaf-bright); border-color: var(--leaf-bright) !important; box-shadow: 0 0 12px rgba(141, 231, 123, 0.3); }
+  .status-mouse { color: var(--gold-bright); border-color: rgba(255,215,106,0.5) !important; }
+
+  /* ---- Hand-tracking camera preview system ---- */
+  #camPreview {
+    position: absolute;
+    bottom: 14px;
+    left: 14px;
+    z-index: 7;
+    width: 118px;
+    height: 88px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 3px solid var(--bark);
+    background: #0a0f0a;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.5);
+    transition: all 0.25s ease;
+  }
+  #camPreview.hand-live {
+    border-color: var(--leaf-bright);
+    box-shadow: 0 0 14px rgba(141, 231, 123, 0.55), 0 6px 16px rgba(0,0,0,0.5);
+  }
+  #camPreview canvas {
+    width: 100%; height: 100%;
+    display: block;
+  }
+  #camPreviewLabel {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    margin-bottom: 4px;
+    font-family: 'Kanit', sans-serif;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--gold-bright);
+    background: rgba(20,15,8,0.75);
+    padding: 2px 8px;
+    border-radius: 10px;
+    white-space: nowrap;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+
+  /* Utility controls for the camera */
+  .camControlBtn {
+    position: absolute;
+    bottom: 14px;
+    right: 14px;
+    z-index: 8;
+    background: rgba(43, 58, 43, 0.85);
+    border: 2px solid var(--leaf-bright);
+    color: var(--cream);
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-family: 'Kanit', sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+    transition: all 0.2s ease;
+  }
+  .camControlBtn:hover {
+    background: var(--leaf-bright);
+    color: var(--ink);
+    transform: scale(1.05);
+  }
+
+  /* Camera Select Area in Setup Screen */
+  .setupBox {
+    background: rgba(255, 255, 255, 0.7);
+    border: 2px solid var(--bark);
+    border-radius: 12px;
+    padding: 12px;
+    margin: 12px 0;
+    width: 100%;
+    max-width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: center;
+  }
+  .setupBox label {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--bark-dark);
+  }
+  .forestSelect {
+    font-family: 'Mitr', sans-serif;
+    font-size: 12px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 2px solid var(--leaf);
+    background: var(--cream);
+    color: var(--ink);
+    width: 100%;
+    cursor: pointer;
+  }
+
+  /* ---- Parchment overlay windows ---- */
+  .overlay {
+    position: absolute; inset: 0; z-index: 20;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background:
+      radial-gradient(circle at center, rgba(255,248,232,0.97), rgba(238, 226, 195, 0.98));
+    backdrop-filter: blur(6px);
+    text-align: center; padding: 28px;
+  }
+
+  .hidden { display: none !important; }
+
+  .forestTitle {
+    font-family: 'Kanit', sans-serif;
+    font-size: clamp(28px, 7vw, 44px);
+    font-weight: 900;
+    color: var(--leaf-dark);
+    letter-spacing: 1px;
+    text-shadow: 0 2px 0 rgba(255,215,106,0.6);
+    animation: breathe 3.4s ease-in-out infinite;
+  }
+
+  .forestTitle span {
+    display: block;
+    font-family: 'Mitr', sans-serif;
+    font-size: 0.4em;
+    font-weight: 500;
+    color: var(--bark-dark);
+    margin-top: 10px;
+    letter-spacing: 2px;
+  }
+
+  @keyframes breathe {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.03); }
+  }
+
+  .subtext { max-width: 500px; color: #3d3122; margin: 16px 0 24px; line-height: 1.7; font-size: 14.5px; }
+  .subtext b { color: var(--leaf); font-weight: 600; }
+
+  .leafBtn {
+    font-family: 'Kanit', sans-serif;
+    font-weight: 700;
+    background: linear-gradient(180deg, var(--leaf), #367043);
+    color: var(--cream);
+    border: none;
+    padding: 13px 34px;
+    font-size: 15px;
+    letter-spacing: 1px;
+    cursor: pointer;
+    border-radius: 30px;
+    box-shadow: 0 6px 0 #23492e, 0 8px 18px rgba(0,0,0,0.25);
+    transition: all 0.15s ease;
+  }
+
+  .leafBtn:hover {
+    transform: translateY(2px);
+    box-shadow: 0 4px 0 #23492e, 0 6px 14px rgba(0,0,0,0.25);
+  }
+
+  #camStatus { font-size: 13px; color: var(--bark); margin-top: 14px; min-height: 18px; font-family: 'Mitr', sans-serif; }
+
+  #finalScoreBig {
+    font-family: 'Kanit', sans-serif;
+    font-size: clamp(46px, 10vw, 70px);
+    font-weight: 900;
+    color: var(--leaf);
+    text-shadow: 0 2px 0 rgba(255,215,106,0.5);
+    margin: 8px 0;
+  }
+
+  .legend {
+    display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;
+    margin: 8px 0 20px;
+    font-size: 12.5px;
+  }
+
+  .legend div {
+    border: 2px solid currentColor;
+    background: rgba(255,255,255,0.5);
+    padding: 5px 12px;
+    border-radius: 20px;
+    font-weight: 600;
+  }
+
+  .fallbackTip {
+    font-size: 13px;
+    color: var(--bark-dark);
+    margin-top: 14px;
+    background: rgba(79, 157, 91, 0.15);
+    padding: 8px 18px;
+    border-radius: 12px;
+    border: 2px dashed var(--leaf);
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="gameWrap">
+    <div id="sceneBg"></div>
+    
+    <!-- Real-time invisible background video scanner feed -->
+    <video id="video" playsinline autoplay muted></video>
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Tracking status floating HUD tag -->
+    <div id="trackerStatusBox" class="status-mouse">🖐️ ตัวช่วย: เมาส์ / สัมผัส</div>
+
+    <!-- Live hand-detection camera preview (PiP Mini Window) -->
+    <div id="camPreview" class="hidden">
+      <div id="camPreviewLabel">
+        <span>📷 ตรวจจับมือ</span>
+      </div>
+      <canvas id="camPreviewCanvas" width="118" height="88"></canvas>
+    </div>
+
+    <!-- PIP Display Toggle Control Button -->
+    <button id="togglePipBtn" class="camControlBtn hidden">🙉 ซ่อนกล้องพรีวิว</button>
+
+    <div id="hud">
+      <div>
+        <div class="hudBox" id="score">⭐ 0</div>
+        <div class="hudBox" id="combo">🍯 ทวีคูณ x1</div>
+      </div>
+      <div style="text-align:right;">
+        <div class="hudBox" id="timer">⏳ 60</div>
+        <div class="hudBox" id="hearts" style="margin-top:6px;">❤❤❤</div>
+      </div>
+    </div>
+
+    <!-- START SCREEN -->
+    <div id="startOverlay" class="overlay">
+      <div class="forestTitle">ALCHEMY QUEST<span>ภารกิจนักเล่นแร่แปรธาตุแห่งป่า</span></div>
+      <div class="subtext">
+        วัตถุดิบเวทมนตร์ร่วงหล่นจากต้นไม้ศักดิ์สิทธิ์กลางป่า! ขยับ<b>ฝ่ามือ</b> หรือ<b>ลากเมาส์/สัมผัสจอ</b> เพื่อคุม<b>ตาข่ายแสงจันทร์</b>ไปรับวัตถุดิบที่ร่วงลงมา จากนั้น<b>ลากไปหย่อนลงในหม้อปรุงยา</b>ให้ตรงธาตุ ก่อนพลังเวทจะเสื่อมสลาย!
+      </div>
+
+      <!-- CAMERA SELECTION UTILITY -->
+      <div class="setupBox">
+        <label for="cameraSelect">🌿 เลือกกล้องเพื่อตรวจจับความเคลื่อนไหว:</label>
+        <select id="cameraSelect" class="forestSelect">
+          <option value="">กำลังสแกนหากล้อง...</option>
+        </select>
+      </div>
+
+      <div class="legend">
+        <div style="color:var(--fire);">🔥 ธาตุไฟ</div>
+        <div style="color:var(--water);">💧 ธาตุน้ำ</div>
+        <div style="color:var(--leaf);">🌿 ธาตุดิน</div>
+        <div style="color:var(--arcane);">🔮 ธาตุเวท</div>
+      </div>
+      
+      <button class="leafBtn" id="startBtn">เริ่มภารกิจปรุงยา</button>
+      <div id="camStatus">กำลังปลุกวิญญาณป่าให้คอยสังเกตมือคุณ...</div>
+      <div class="fallbackTip">🧭 วิธีเล่น: แตะที่วัตถุดิบเพื่อจับ แล้วลากลงมาปล่อยใส่หม้อปรุงยาให้ตรงธาตุ! เมื่อกล้องจับมือได้ จะมีโครงร่างเวทมนตร์สีเขียวขึ้นรอบพิกัดมือคุณ</div>
+    </div>
+
+    <!-- GAME OVER SCREEN -->
+    <div id="overOverlay" class="overlay hidden">
+      <div class="forestTitle">RESULT<span>สรุปผลการปรุงยา</span></div>
+      <div id="finalScoreBig">0</div>
+      <div class="subtext" id="overMsg"></div>
+      <button class="leafBtn" id="retryBtn">ลุยใหม่อีกครั้ง</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const CATEGORIES = [
+  {
+    id:'fire', label:'ธาตุไฟ', icon:'🔥', color:'#e2703a',
+    items:[
+      { emoji: '🌶️' }, // dragon chili
+      { emoji: '🔥' }, // ember coal
+      { emoji: '🍂' }  // scorched leaf
+    ]
+  },
+  {
+    id:'water', label:'ธาตุน้ำ', icon:'💧', color:'#4fb3d9',
+    items:[
+      { emoji: '❄️' }, // frost shard
+      { emoji: '💧' }, // enchanted dewdrop
+      { emoji: '🐚' }  // moonlit shell
+    ]
+  },
+  {
+    id:'earth', label:'ธาตุดิน',   icon:'🌿', color:'#4f9d5b',
+    items:[
+      { emoji: '🍄' }, // mystic mushroom
+      { emoji: '🌰' }, // enchanted acorn
+      { emoji: '🌿' }  // silverleaf herb
+    ]
+  },
+  {
+    id:'arcane',  label:'ธาตุเวท',  icon:'🔮', color:'#9b6fd1',
+    items:[
+      { emoji: '🔮' }, // seer's crystal
+      { emoji: '⭐' }, // stardust
+      { emoji: '🦋' }  // spirit moth
+    ]
+  },
+];
+
+const GAME_TIME = 60;
+const MAX_HP = 3;
+const SPAWN_MIN = 800, SPAWN_MAX = 1300;
+const FALL_TIME_MIN = 5200, FALL_TIME_MAX = 7000;
+const GRAB_RADIUS = 72;   // generous touch targets
+const MAGNET_RADIUS = 150; // smooth pull towards basket
+
+let canvas, ctx, video;
+let W=0, H=0;
+
+// Skeleton connections for drawing custom hand model
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],
+  [13,17],[17,18],[18,19],[19,20],
+  [0,17]
+];
+
+const camPreview = document.getElementById('camPreview');
+const camPreviewCanvas = document.getElementById('camPreviewCanvas');
+const camPreviewCtx = camPreviewCanvas.getContext('2d');
+const cameraSelect = document.getElementById('cameraSelect');
+const togglePipBtn = document.getElementById('togglePipBtn');
+
+// 2D Smooth coordinates for tracking
+let handX = 0.5;
+let handY = 0.6;
+let rawTargetHandX = 0.5;
+let rawTargetHandY = 0.6;
+let lastHandDetectedTime = 0;
+let isPipVisible = true;
+
+let score = 0, combo = 1, hp = MAX_HP, timeLeft = GAME_TIME;
+let running = false;
+let items = [];
+let particles = [];
+let trail = [];
+let flashRed = 0, flashGreen = 0;
+let lastSpawn = 0, nextSpawnDelay = 1000;
+let gameTimerId = null, rafId = null;
+
+let grabbedItem = null;
+let activeStream = null;
+let activeCameraInstance = null;
+let activeHandsInstance = null;
+
+function isHandActive() {
+  return (Date.now() - lastHandDetectedTime) < 1500;
+}
+
+// Warm forest synthesizer sound effects
+let actx;
+function beep(freq, dur, type='sine', vol=0.15){
+  try{
+    if(!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.value = vol;
+    o.connect(g); g.connect(actx.destination);
+    o.start();
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+    o.stop(actx.currentTime + dur + 0.02);
+  }catch(e){}
+}
+function sfxHit(){ beep(660, 0.1, 'sine', 0.18); setTimeout(()=>beep(990, 0.12, 'sine', 0.14), 55); }
+function sfxMiss(){ beep(160, 0.25, 'triangle', 0.2); }
+function sfxStart(){ beep(392, 0.1, 'sine', 0.14); setTimeout(()=>beep(587, 0.14, 'sine', 0.14), 90); }
+function sfxGrab(){ beep(494, 0.08, 'sine', 0.2); setTimeout(()=>beep(740, 0.08, 'sine', 0.22), 40); }
+
+async function loadCameraDevices() {
+  try {
+    // Request permission first to get device labels
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    stream.getTracks().forEach(track => track.stop()); // close immediately after scanning
+
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const videoDevices = devices.filter(d => d.kind === 'videoinput');
+    
+    cameraSelect.innerHTML = '';
+    
+    if (videoDevices.length === 0) {
+      cameraSelect.innerHTML = '<option value="">ไม่พบอุปกรณ์กล้อง</option>';
+      return;
+    }
+
+    videoDevices.forEach((device, index) => {
+      const option = document.createElement('option');
+      option.value = device.deviceId;
+      option.textContent = device.label || `กล้องตัวที่ ${index + 1}`;
+      cameraSelect.appendChild(option);
+    });
+  } catch (err) {
+    console.warn("Camera enumeration rejected or blocked.", err);
+    cameraSelect.innerHTML = '<option value="">ไม่ได้รับอนุญาตให้ใช้กล้อง (เล่นด้วยเมาส์แทน)</option>';
+  }
+}
+
+const startOverlay = document.getElementById('startOverlay');
+const overOverlay = document.getElementById('overOverlay');
+const startBtn = document.getElementById('startBtn');
+const retryBtn = document.getElementById('retryBtn');
+const camStatus = document.getElementById('camStatus');
+const trackerStatusBox = document.getElementById('trackerStatusBox');
+const scoreEl = document.getElementById('score');
+const comboEl = document.getElementById('combo');
+const timerEl = document.getElementById('timer');
+const heartsEl = document.getElementById('hearts');
+const finalScoreBig = document.getElementById('finalScoreBig');
+const overMsg = document.getElementById('overMsg');
+
+function updateHud(){
+  scoreEl.textContent = `⭐ ${score}`;
+  comboEl.textContent = `🍯 ทวีคูณ x${combo}`;
+  timerEl.textContent = `⏳ ${timeLeft}`;
+  heartsEl.textContent = '❤'.repeat(hp) + '🖤'.repeat(MAX_HP-hp);
+}
+
+async function setupCamera(){
+  video = document.getElementById('video');
+  camStatus.textContent = 'กำลังเชื่อมต่อดวงตาป่าเวทมนตร์...';
+
+  // Stop previous stream if switching mid-game
+  if (activeStream) {
+    activeStream.getTracks().forEach(track => track.stop());
+  }
+  if (activeCameraInstance) {
+    try { await activeCameraInstance.stop(); } catch(e){}
+  }
+
+  const selectedDeviceId = cameraSelect.value;
+  const constraints = {
+    audio: false,
+    video: selectedDeviceId 
+      ? { deviceId: { exact: selectedDeviceId }, width: 640, height: 480 }
+      : { facingMode: 'user', width: 640, height: 480 }
+  };
+
+  try {
+    activeStream = await navigator.mediaDevices.getUserMedia(constraints);
+    video.srcObject = activeStream;
+    await new Promise(res => { video.onloadedmetadata = () => { video.play(); res(); }; });
+    camStatus.textContent = 'เชื่อมต่อกล้องสำเร็จ! เตรียมวาดโครงมือวิเศษของคุณ...';
+    
+    if (isPipVisible) {
+      camPreview.classList.remove('hidden');
+    }
+    togglePipBtn.classList.remove('hidden');
+
+    activeHandsInstance = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}`
+    });
+
+    activeHandsInstance.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.55,
+      minTrackingConfidence: 0.5
+    });
+
+    activeHandsInstance.onResults(onHandResults);
+
+    activeCameraInstance = new Camera(video, {
+      onFrame: async () => {
+        if (running) {
+          try {
+            await activeHandsInstance.send({ image: video });
+          } catch(e) {
+            console.error("Frame analysis crash:", e);
+          }
+        }
+      },
+      width: 640, height: 480
+    });
+
+    activeCameraInstance.start();
+  } catch (error) {
+    console.warn("Camera initialization error. Seamless fallback enabled.", error);
+    camStatus.textContent = 'ℹ️ ติดขัดในการใช้กล้อง: ระบบสลับไปโหมดสัมผัส/เมาส์เต็มรูปแบบให้ทันที!';
+    camStatus.style.color = 'var(--leaf)';
+  }
+}
+
+function onHandResults(results){
+  const pw = camPreviewCanvas.width, ph = camPreviewCanvas.height;
+  camPreviewCtx.save();
+  camPreviewCtx.clearRect(0, 0, pw, ph);
+  camPreviewCtx.translate(pw, 0);
+  camPreviewCtx.scale(-1, 1); // mirror preview match
+  if (results.image) {
+    camPreviewCtx.drawImage(results.image, 0, 0, pw, ph);
+  }
+  camPreviewCtx.restore();
+
+  const handFound = results.multiHandLandmarks && results.multiHandLandmarks.length > 0;
+
+  if (handFound){
+    const lm = results.multiHandLandmarks[0];
+    const palmX = lm[9].x;
+    const palmY = lm[9].y;
+    const mirroredX = 1 - palmX;
+
+    rawTargetHandX = mirroredX;
+    rawTargetHandY = palmY;
+    lastHandDetectedTime = Date.now();
+
+    // Render the tracking points in green magical aesthetics
+    if (isPipVisible) {
+      camPreviewCtx.save();
+      camPreviewCtx.strokeStyle = '#8de77b';
+      camPreviewCtx.fillStyle = '#ffd76a';
+      camPreviewCtx.lineWidth = 1.8;
+      camPreviewCtx.shadowColor = '#8de77b';
+      camPreviewCtx.shadowBlur = 5;
+
+      HAND_CONNECTIONS.forEach(([a, b]) => {
+        const pa = lm[a], pb = lm[b];
+        camPreviewCtx.beginPath();
+        camPreviewCtx.moveTo((1 - pa.x) * pw, pa.y * ph);
+        camPreviewCtx.lineTo((1 - pb.x) * pw, pb.y * ph);
+        camPreviewCtx.stroke();
+      });
+      lm.forEach(p => {
+        camPreviewCtx.beginPath();
+        camPreviewCtx.arc((1 - p.x) * pw, p.y * ph, 2.2, 0, Math.PI * 2);
+        camPreviewCtx.fill();
+      });
+      camPreviewCtx.restore();
+    }
+  }
+
+  camPreview.classList.toggle('hand-live', handFound);
+}
+
+const gameWrap = document.getElementById('gameWrap');
+
+function handlePointerMove(clientX, clientY) {
+  if (!isHandActive()) {
+    const rect = gameWrap.getBoundingClientRect();
+    const relativeX = clientX - rect.left;
+    const relativeY = clientY - rect.top;
+
+    const targetX = Math.max(0, Math.min(1, relativeX / rect.width));
+    const targetY = Math.max(0, Math.min(1, relativeY / rect.height));
+
+    // Exponential moving average for smooth cursor motion
+    handX += (targetX - handX) * 0.45;
+    handY += (targetY - handY) * 0.45;
+  }
+}
+
+gameWrap.addEventListener('mousemove', (e) => handlePointerMove(e.clientX, e.clientY));
+gameWrap.addEventListener('touchmove', (e) => {
+  if (e.touches && e.touches[0]) {
+    handlePointerMove(e.touches[0].clientX, e.touches[0].clientY);
+  }
+}, { passive: true });
+
+function resizeCanvas(){
+  W = gameWrap.clientWidth;
+  H = gameWrap.clientHeight;
+  canvas.width = W;
+  canvas.height = H;
+}
+window.addEventListener('resize', resizeCanvas);
+
+function spawnItem(){
+  const cat = CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)];
+  const itemData = cat.items[Math.floor(Math.random() * cat.items.length)];
+  items.push({
+    id: Math.random().toString(36).substr(2, 9),
+    cat,
+    emoji: itemData.emoji,
+    imgUrl: itemData.url,
+    x: 60 + Math.random() * (W - 120),
+    y: -50,
+    startTime: performance.now(),
+    duration: FALL_TIME_MIN + Math.random() * (FALL_TIME_MAX - FALL_TIME_MIN),
+    state: 'falling',
+    rot: Math.random() * 40 - 20
+  });
+}
+
+function spawnParticles(x, y, color){
+  for(let i=0; i<20; i++){
+    const ang = Math.random() * Math.PI * 2;
+    const speed = 2.5 + Math.random() * 4.5;
+    particles.push({
+      x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
+      life: 1, color
+    });
+  }
+}
+
+const catchLineY = () => H * 0.78;
+const binWidth = () => W / CATEGORIES.length;
+
+function draw(){
+  ctx.clearRect(0, 0, W, H);
+
+  // Smooth filter for camera noise reduction
+  if (isHandActive()) {
+    handX += (rawTargetHandX - handX) * 0.35;
+    handY += (rawTargetHandY - handY) * 0.35;
+  }
+
+  const cx = handX * W;
+  const cy = handY * H;
+
+  const currentColIndex = Math.floor(cx / binWidth());
+
+  // Glowing lanes
+  CATEGORIES.forEach((cat, i) => {
+    const bx = i * binWidth();
+    const bw = binWidth();
+
+    if (i === currentColIndex) {
+      ctx.save();
+      const grad = ctx.createLinearGradient(bx + bw/2, 0, bx + bw/2, catchLineY());
+      grad.addColorStop(0, 'rgba(255, 215, 106, 0.0)');
+      grad.addColorStop(1, hexAlpha(cat.color, 0.16));
+      ctx.fillStyle = grad;
+      ctx.fillRect(bx + 2, 0, bw - 4, catchLineY());
+      ctx.restore();
+    }
+  });
+
+  // Threshold line
+  ctx.save();
+  ctx.strokeStyle = grabbedItem ? 'rgba(141, 231, 123, 0.5)' : 'rgba(221, 87, 115, 0.4)';
+  ctx.setLineDash([8, 8]);
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, catchLineY());
+  ctx.lineTo(W, catchLineY());
+  ctx.stroke();
+  ctx.restore();
+
+  // Pots/bins
+  CATEGORIES.forEach((cat, i) => {
+    const bx = i * binWidth();
+    const bw = binWidth();
+
+    ctx.save();
+    ctx.fillStyle = hexAlpha('#3a2a18', 0.35);
+    ctx.fillRect(bx + 5, catchLineY() + 6, bw - 10, H - catchLineY() - 20);
+
+    ctx.strokeStyle = cat.color;
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = cat.color;
+    ctx.shadowBlur = 12;
+    if (i === currentColIndex) {
+      ctx.lineWidth = 4;
+      ctx.shadowBlur = 22;
+    }
+    ctx.strokeRect(bx + 5, catchLineY() + 6, bw - 10, H - catchLineY() - 20);
+    ctx.shadowBlur = 0;
+
+    ctx.font = `${Math.min(24, bw * 0.32)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff8e8';
+    ctx.fillText(cat.icon, bx + bw/2, catchLineY() + 38);
+
+    ctx.font = '700 13px "Kanit"';
+    ctx.fillStyle = cat.color;
+    ctx.fillText(cat.label, bx + bw/2, catchLineY() + 56);
+    ctx.restore();
+  });
+
+  // Drawing ingredients orbs
+  const now = performance.now();
+  items.forEach(it => {
+    if (it.state === 'grabbed') {
+      it.x += (cx - it.x) * 0.75;
+      it.y += (cy - it.y) * 0.75;
+    } else {
+      const t = (now - it.startTime) / it.duration;
+      it.y = -50 + t * (catchLineY() + 50);
+    }
+
+    ctx.save();
+    ctx.translate(it.x, it.y);
+    const spinAngle = it.state === 'grabbed' ? 0 : (it.rot + (now - it.startTime) * 0.05);
+    ctx.rotate(spinAngle * Math.PI / 180);
+
+    const radius = 27;
+
+    ctx.shadowColor = it.state === 'grabbed' ? '#8de77b' : '#ffb74d';
+    ctx.shadowBlur = it.state === 'grabbed' ? 18 : 12;
+    ctx.fillStyle = '#241a10';
+    ctx.strokeStyle = it.state === 'grabbed' ? '#8de77b' : '#ffb74d';
+    ctx.lineWidth = it.state === 'grabbed' ? 4 : 3;
+
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 2, 0, Math.PI * 2);
+    ctx.clip();
+
+    ctx.fillStyle = '#fff';
+    ctx.font = '24px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(it.emoji, 0, 1);
+    ctx.restore();
+    ctx.restore();
+
+    if (it.state === 'grabbed') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(141, 231, 123, 0.6)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(it.x, it.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+  });
+
+  // Moonlight sparkle trail
+  trail.forEach((t, i) => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(t.life, 0) * 0.55;
+    ctx.fillStyle = '#ffd76a';
+    ctx.shadowColor = '#ffd76a';
+    ctx.shadowBlur = 8;
+    const r = 2 + i * 0.25;
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // Moonlight aiming guide
+  ctx.save();
+  const targetColor = CATEGORIES[currentColIndex]?.color || '#3fb6c2';
+  ctx.strokeStyle = targetColor;
+  ctx.setLineDash([4, 6]);
+  ctx.lineWidth = 1.5;
+  ctx.globalAlpha = 0.5;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx, catchLineY());
+  ctx.stroke();
+  ctx.restore();
+
+  // Draw the Alchemist's Moonlight Net (Cursor)
+  ctx.save();
+  ctx.shadowColor = targetColor;
+  ctx.shadowBlur = 22;
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, grabbedItem ? 40 : 34, 0, Math.PI * 2);
+  ctx.strokeStyle = hexAlpha(targetColor, 0.35);
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.strokeStyle = grabbedItem ? '#8de77b' : '#ffd76a';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  const angleOffset = grabbedItem ? 12 : 0;
+
+  ctx.moveTo(cx - (36 - angleOffset), cy - 11);
+  ctx.quadraticCurveTo(cx - (46 - angleOffset), cy, cx - (36 - angleOffset), cy + 11);
+  ctx.moveTo(cx + (36 - angleOffset), cy - 11);
+  ctx.quadraticCurveTo(cx + (46 - angleOffset), cy, cx + (36 - angleOffset), cy + 11);
+
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+  ctx.fillStyle = grabbedItem ? '#8de77b' : '#ffd76a';
+  ctx.fill();
+  ctx.restore();
+
+  // Status box label update
+  if (isHandActive()) {
+    ctx.save();
+    ctx.strokeStyle = '#8de77b';
+    ctx.shadowColor = '#8de77b';
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([3, 3]);
+
+    const pulseRadius = 18 + Math.sin(Date.now() * 0.01) * 3;
+    ctx.beginPath();
+    ctx.arc(rawTargetHandX * W, rawTargetHandY * H, pulseRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+
+    trackerStatusBox.textContent = grabbedItem ? "🟢 จับติดแล้ว!" : "🧚 ตัวช่วย: มือของคุณ";
+    trackerStatusBox.className = "status-hand";
+  } else {
+    trackerStatusBox.textContent = grabbedItem ? "🟢 จับติดแล้ว!" : "🖐️ ตัวช่วย: เมาส์ / สัมผัส";
+    trackerStatusBox.className = "status-mouse";
+  }
+
+  // Particle updates
+  particles.forEach(p => {
+    p.x += p.vx; p.y += p.vy; p.vy += 0.16; p.life -= 0.026;
+    ctx.save();
+    ctx.globalAlpha = Math.max(p.life, 0);
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color; ctx.shadowBlur = 10;
+    ctx.fillRect(p.x - 2, p.y - 2, 5, 5);
+    ctx.restore();
+  });
+  particles = particles.filter(p => p.life > 0);
+
+  if(flashGreen > 0){
+    ctx.fillStyle = `rgba(141, 231, 123, ${flashGreen * 0.2})`;
+    ctx.fillRect(0, 0, W, H);
+    flashGreen -= 0.06;
+  }
+  if(flashRed > 0){
+    ctx.fillStyle = `rgba(221, 87, 115, ${flashRed * 0.26})`;
+    ctx.fillRect(0, 0, W, H);
+    flashRed -= 0.06;
+  }
+}
+
+function hexAlpha(hex, a){
+  const c = hex.replace('#','');
+  const r = parseInt(c.substring(0,2), 16), g = parseInt(c.substring(2,4), 16), b = parseInt(c.substring(4,6), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+function loop(ts){
+  if(!running) return;
+  if(ts - lastSpawn > nextSpawnDelay){
+    spawnItem();
+    lastSpawn = ts;
+    nextSpawnDelay = SPAWN_MIN + Math.random() * (SPAWN_MAX - SPAWN_MIN);
+  }
+
+  const cx = handX * W;
+  const cy = handY * H;
+
+  // Update magic particle tail traces
+  trail.push({ x: cx, y: cy, life: 1 });
+  trail.forEach(t => t.life -= 0.07);
+  trail = trail.filter(t => t.life > 0);
+  if (trail.length > 14) trail.shift();
+
+  items.forEach(it => {
+    if (it.state === 'resolved') return;
+
+    if (it.state === 'falling') {
+      if (grabbedItem === null) {
+        const dist = Math.hypot(it.x - cx, it.y - cy);
+
+        // Magnetic draft pull zone
+        if (dist < MAGNET_RADIUS && dist > GRAB_RADIUS) {
+          it.x += (cx - it.x) * 0.05;
+        }
+
+        if (dist < GRAB_RADIUS) {
+          it.state = 'grabbed';
+          grabbedItem = it;
+          sfxGrab();
+        }
+      }
+
+      if (it.y >= catchLineY() + 45) {
+        it.state = 'resolved';
+        resolveMiss(it);
+      }
+    } else if (it.state === 'grabbed') {
+      if (it.y >= catchLineY()) {
+        it.state = 'resolved';
+        resolveDrop(it, cx);
+      }
+    }
+  });
+
+  items = items.filter(it => it.state !== 'resolved');
+
+  draw();
+  rafId = requestAnimationFrame(loop);
+}
+
+function resolveDrop(it, catchX) {
+  const binIndex = Math.floor(catchX / binWidth());
+  const clamped = Math.max(0, Math.min(CATEGORIES.length - 1, binIndex));
+  const correctIndex = CATEGORIES.findIndex(c => c.id === it.cat.id);
+
+  if (clamped === correctIndex) {
+    combo += 1;
+    score += 10 * combo;
+    flashGreen = 1;
+    spawnParticles(it.x, catchLineY() + 20, it.cat.color);
+    sfxHit();
+  } else {
+    hp -= 1;
+    combo = 1;
+    flashRed = 1;
+    spawnParticles(it.x, catchLineY() + 20, '#dd5773');
+    sfxMiss();
+    if(hp <= 0){ endGame(false); }
+  }
+
+  grabbedItem = null;
+  updateHud();
+}
+
+function resolveMiss(it) {
+  hp -= 1;
+  combo = 1;
+  flashRed = 1;
+  spawnParticles(it.x, catchLineY(), '#dd5773');
+  sfxMiss();
+  if (hp <= 0) { endGame(false); }
+  updateHud();
+}
+
+function startTimers(){
+  gameTimerId = setInterval(() => {
+    timeLeft -= 1;
+    updateHud();
+    if(timeLeft <= 0){ endGame(true); }
+  }, 1000);
+}
+
+function spawnFireflies(){
+  const stage = document.getElementById('stage');
+  for(let i=0;i<10;i++){
+    const f = document.createElement('div');
+    f.className = 'firefly';
+    f.style.left = `${Math.random()*100}%`;
+    f.style.top = `${Math.random()*100}%`;
+    f.style.animationDelay = `${Math.random()*6}s`;
+    f.style.animationDuration = `${6+Math.random()*4}s`;
+    stage.appendChild(f);
+  }
+}
+
+async function startGame(){
+  startBtn.disabled = true;
+  await setupCamera();
+
+  startOverlay.classList.add('hidden');
+  score = 0; combo = 1; hp = MAX_HP; timeLeft = GAME_TIME; items = []; particles = []; trail = [];
+  handX = 0.5;
+  handY = 0.6;
+  grabbedItem = null;
+  updateHud();
+  sfxStart();
+  running = true;
+  lastSpawn = performance.now();
+  resizeCanvas();
+  startTimers();
+  rafId = requestAnimationFrame(loop);
+}
+
+function endGame(timeUp){
+  running = false;
+  clearInterval(gameTimerId);
+  cancelAnimationFrame(rafId);
+  finalScoreBig.textContent = score;
+  overMsg.innerHTML = timeUp
+    ? `หมดเวลา! คุณรวบรวมและปรุงวัตถุดิบเวทมนตร์ได้อย่างรวดเร็วแม่นยำ 🌲✨`
+    : `พลังเวทหมดลงก่อนกำหนดเพราะปรุงวัตถุดิบผิดหม้อไปหน่อย...<br>ลองจับให้ไวและมองให้ตรงหม้อก่อนปล่อยนะ! 🔮`;
+  overOverlay.classList.remove('hidden');
+}
+
+togglePipBtn.addEventListener('click', () => {
+  isPipVisible = !isPipVisible;
+  if (isPipVisible) {
+    camPreview.classList.remove('hidden');
+    togglePipBtn.textContent = '🙉 ซ่อนกล้องพรีวิว';
+  } else {
+    camPreview.classList.add('hidden');
+    togglePipBtn.textContent = '🙈 แสดงกล้องพรีวิว';
+  }
+});
+
+// Re-initializes camera feed immediately if chosen option is modified
+cameraSelect.addEventListener('change', async () => {
+  if (running) {
+    camStatus.textContent = 'กำลังสลับอุปกรณ์สตรีมกล้อง...';
+    await setupCamera();
+  }
+});
+
+startBtn.addEventListener('click', startGame);
+retryBtn.addEventListener('click', () => {
+  overOverlay.classList.add('hidden');
+  score = 0; combo = 1; hp = MAX_HP; timeLeft = GAME_TIME; items = []; particles = []; trail = [];
+  grabbedItem = null;
+  updateHud();
+  running = true;
+  lastSpawn = performance.now();
+  startTimers();
+  rafId = requestAnimationFrame(loop);
+});
+
+window.addEventListener('load', () => {
+  canvas = document.getElementById('gameCanvas');
+  ctx = canvas.getContext('2d');
+  resizeCanvas();
+  updateHud();
+  spawnFireflies();
+  loadCameraDevices();
+});
+</script>
+</body>
+</html>
